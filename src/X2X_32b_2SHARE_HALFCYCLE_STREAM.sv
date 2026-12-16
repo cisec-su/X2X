@@ -37,6 +37,9 @@ module X2X_32b_2SHARE_HALFCYCLE_STREAM
     input logic [PARAM_WIDTH - 1 : 0]   modulus,
     input logic [PARAM_WIDTH - 1 : 0]   modulus_twoc,
     //output logic dual_mode_out,     // 0 -> single output, 1 -> dual output
+
+    input logic                         addconst_mode,  // 1 -> A2B_AddConst (prime only)
+    input logic [PARAM_WIDTH - 1 : 0]   addconst_const, // delta
     
     // RND 1 + 2
     input logic [PARAM_WIDTH - 1 : 0]   fresh_rnd_shares        [RND_SHARES - 1 : 0],
@@ -122,6 +125,11 @@ module X2X_32b_2SHARE_HALFCYCLE_STREAM
 	logic  dual_mode_reg;
 	logic [PARAM_WIDTH - 1 : 0] modulus_reg;
 	logic [PARAM_WIDTH - 1 : 0] modulus_twoc_reg;
+
+    logic  addconst_mode_reg;
+	logic [PARAM_WIDTH - 1 : 0] addconst_const_reg;
+	logic [PARAM_WIDTH - 1 : 0] addconst_D;        // (q + delta) ^ delta
+	logic [PARAM_WIDTH - 1 : 0] addconst_D_reg;
 	
 	generate
         (* keep_hierarchy = "TRUE" *) D_reg 
@@ -148,8 +156,25 @@ module X2X_32b_2SHARE_HALFCYCLE_STREAM
         #(.PARAM_WIDTH(PARAM_WIDTH)) 
         D_reg_modulus_twoc
         (.clk(clk), .rst_n(rst_n), .en(1'b1), .d(modulus_twoc), .q(modulus_twoc_reg));
+
+        (* keep_hierarchy = "TRUE" *) D_reg 
+        #(.PARAM_WIDTH(1)) 
+        D_reg_addconst_mode
+        (.clk(clk), .rst_n(rst_n), .en(1'b1), .d(addconst_mode), .q(addconst_mode_reg));
+        
+        (* keep_hierarchy = "TRUE" *) D_reg 
+        #(.PARAM_WIDTH(PARAM_WIDTH)) 
+        D_reg_addconst_const
+        (.clk(clk), .rst_n(rst_n), .en(1'b1), .d(addconst_const), .q(addconst_const_reg));
+        
+        (* keep_hierarchy = "TRUE" *) D_reg 
+        #(.PARAM_WIDTH(PARAM_WIDTH)) 
+        D_reg_addconst_D
+        (.clk(clk), .rst_n(rst_n), .en(1'b1), .d(addconst_D), .q(addconst_D_reg));
         
     endgenerate
+
+    assign addconst_D = (modulus_reg + addconst_const_reg) ^ addconst_const_reg; // L7: D = (q + delta) ^ delta (public)
 	
     always_ff @(posedge clk, negedge rst_n) 
     begin
@@ -257,10 +282,24 @@ module X2X_32b_2SHARE_HALFCYCLE_STREAM
 	       
 	       input_expand_INV = '{default: '0};
 	       
-	       for (int i = 0; i < N_SHARES; i++) 
-           begin
-                b_SecAdd[1][i] = data_type_reg ? (S_SecAdd_sel[i]) ? modulus_reg : '0 : expand_reg[1][N_SHARES + i]; //-q is positive, +0 if negative
-           end     
+            for (int i = 0; i < N_SHARES; i++) 
+            begin
+                    if (data_type_reg & addconst_mode_reg) // A2B_AddConst
+                    begin
+                        if (i == 0) 
+                        begin
+                            b_SecAdd[1][i] = ((S_SecAdd_sel[i]) ? addconst_D_reg : '0) ^ addconst_const_reg; // L8: Q0 = delta ^ s0*D
+                        end
+                        else 
+                        begin
+                            b_SecAdd[1][i] = (S_SecAdd_sel[i]) ? addconst_D_reg : '0;                        // L9: Q1 = s1*D
+                        end
+                    end
+                    else
+                    begin
+                        b_SecAdd[1][i] = data_type_reg ? (S_SecAdd_sel[i]) ? modulus_reg : '0 : expand_reg[1][N_SHARES + i]; //-q is positive, +0 if negative
+                    end
+            end   
 	       
 	       for (int i = 0; i < 2; i=i+1)
 	       begin
